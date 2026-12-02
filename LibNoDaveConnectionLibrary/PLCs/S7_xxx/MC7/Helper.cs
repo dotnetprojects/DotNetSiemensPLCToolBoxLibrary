@@ -1336,6 +1336,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
              var o = operand.Replace(" ", "");
              var dbBlock = f.GetBlock(o, new S7ConvertingOptions { Mnemonic = folder.Project.ProjectLanguage }) as S7DataBlock;
              if (dbBlock == null) return dbAddress;
+             // Without a plaintext declaration the structure comes from MC7 with generated names (STAT0, STAT1, ...):
+             // they say nothing and would hide the absolute address, so keep the address.
+             if (dbBlock.StructureFromString == null) return dbAddress;
              var address = dbAddress.Replace(" ", "");
              var pointPosition = address.IndexOf('.');
              blockAddress.ByteAddress = int.Parse(pointPosition< 0 ? address.Substring(3) : address.Substring(3, pointPosition - 3));
