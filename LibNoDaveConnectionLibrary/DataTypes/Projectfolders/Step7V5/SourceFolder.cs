@@ -85,7 +85,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Projectfolders.Step7V5
             if (((Step7ProjectV5)Project)._ziphelper.FileExists(blkInfo.Filename))
             {
                 using (Stream strm = ((Step7ProjectV5) Project)._ziphelper.GetReadStream(blkInfo.Filename))
-                    return new System.IO.StreamReader(strm, Encoding.UTF7).ReadToEnd();
+                    return new System.IO.StreamReader(strm, Project.ProjectEncoding).ReadToEnd(); // UTF7 turned "e+001" into one character and broke umlauts
             }
 
             return null;
