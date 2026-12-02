@@ -770,7 +770,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks.Step7V5
                         var dbBlk = fld.GetBlock(paras[0]) as S7DataBlock;
                         if (dbBlk != null)
                         {
-                            var row = dbBlk.GetDataRowWithAddress(new ByteBitAddress(byteAdr, bitAdr));
+                            // Generated names (STAT0, STAT1, ... from MC7, no plaintext declaration) say nothing: keep the address
+                            var row = dbBlk.StructureFromString == null ? null : dbBlk.GetDataRowWithAddress(new ByteBitAddress(byteAdr, bitAdr));
                             if (row != null && (hasBit == false || row.DataType == S7DataRowType.BOOL))
                             {
                                 if (sym != null) par = "\"" + sym.Symbol + "\"." + row.StructuredName;
