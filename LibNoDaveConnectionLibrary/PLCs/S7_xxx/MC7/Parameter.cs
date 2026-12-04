@@ -26,6 +26,7 @@
 */
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 using DotNetSiemensPLCToolBoxLibrary.Communication.LibNoDave;
@@ -559,13 +560,6 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                             //    addRW.Value = GetVarTypeVal((byte)addRW.DataType, actualValues, ref Valpos);
                             //}
 
-                            if (myConvOpt.ExpandArrays && blkTP == PLCBlockType.DB && addRW.IsArray)
-                            {
-                                var arrayMembers = addRW._GetExpandedChlidren(new S7DataBlockExpandOptions());
-
-                                addRW.AddRange(arrayMembers);
-                            }
-
                             akDataRow.Add(addRW);
                             ParaList.Add(tmpName);
 
@@ -602,13 +596,66 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                 parameterRoot.Add(parameterTEMP);
             }
 
+            //Arrays of STRUCT or UDT only know their members once the whole declaration is parsed
+            if (myConvOpt.ExpandArrays && blkTP == PLCBlockType.DB)
+            {
+                ExpandArrayRows(parameterRoot);
+            }
+
             // Only get actual values for DBs
             if (myConvOpt.UseDBActualValues && blkTP == PLCBlockType.DB && actualValues != null)
             {
-                FillActualValuesInDataBlock(parameterRoot, actualValues);
+                FillActualValuesInCompleteDataBlock(parameterRoot, actualValues);
             }
 
             return parameterRoot;
+        }
+
+        /// <summary>
+        /// Replaces the children of every array row with one row per array element.
+        /// The members of an array of STRUCT or UDT describe one element, so each element gets its own copy of them.
+        /// </summary>
+        private static void ExpandArrayRows(S7DataRow row)
+        {
+            foreach (S7DataRow child in row.Children)
+            {
+                ExpandArrayRows(child);
+            }
+
+            //The elements of an IN_OUT array are not stored in the instance DB
+            if (!row.IsArray || row.IsInOutPointer)
+            {
+                return;
+            }
+
+            var elementMembers = row.Children.Cast<S7DataRow>().ToList();
+            var elementTemplate = (S7DataRow)row.DeepCopy();
+            elementTemplate.Clear();
+            var elements = elementTemplate._GetExpandedChlidren(new S7DataBlockExpandOptions());
+            foreach (var element in elements)
+            {
+                foreach (var member in elementMembers)
+                {
+                    element.Add(member.DeepCopy());
+                }
+            }
+
+            row.Clear();
+            row.AddRange(elements);
+        }
+
+        /// <summary>
+        /// A declaration longer than the stored actual values means the declaration was parsed with a wrong layout,
+        /// so every value read with it could come from the wrong address.
+        /// </summary>
+        private static void FillActualValuesInCompleteDataBlock(S7DataRow dbDeclaration, byte[] actualValues)
+        {
+            int declarationLength = dbDeclaration.ByteLength;
+            if (declarationLength > actualValues.Length)
+            {
+                throw new InvalidDataException($"The DB declaration is {declarationLength} bytes long, but only {actualValues.Length} bytes of actual values are stored.");
+            }
+            FillActualValuesInDataBlock(dbDeclaration, actualValues);
         }
 
         /// <summary>
@@ -619,6 +666,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
         /// <param name="valuePos">OUT: an pointer for tracking the current value position in the parsing process</param>
         internal static void FillActualValuesInDataBlock(S7DataRow DbDeclaration, byte[] actualValues)
         {
+            //Only the pointer is stored in the instance DB, so there is no value to read
+            if (DbDeclaration.IsInOutPointer)
+            {
+                return;
+            }
+
             //only valid datatypes will return an "Value" all other will return null
             DbDeclaration.Value = GetVarCurrentValue(DbDeclaration.DataType, actualValues, DbDeclaration.BlockAddress);
 

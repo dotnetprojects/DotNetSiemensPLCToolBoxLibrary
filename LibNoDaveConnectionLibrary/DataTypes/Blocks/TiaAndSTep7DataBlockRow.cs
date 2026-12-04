@@ -355,7 +355,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
                                 if (tmp.ByteAddress % 2 != 0)
                                     tmp.ByteAddress++;
                                 size = tmp.ByteAddress - ((TiaAndSTep7DataBlockRow)Children[0])._BlockAddress.ByteAddress;
-                                if (IsArray)
+                                //Expanded array elements already span the whole array
+                                bool childrenAreArrayElements = ((TiaAndSTep7DataBlockRow)Children[0]).WasArray;
+                                if (IsArray && !childrenAreArrayElements)
                                 {
                                     size *= this.GetArrayLines();
                                 }
