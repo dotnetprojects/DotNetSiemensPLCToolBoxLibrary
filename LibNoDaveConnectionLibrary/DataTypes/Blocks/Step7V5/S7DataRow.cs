@@ -98,6 +98,40 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks.Step7V5
         }
         
         public bool isRootBlock { get; set; }
+
+        /// <summary>
+        /// An IN_OUT parameter of a complex type is stored in the instance DB as a 6 byte pointer, not as its value.
+        /// </summary>
+        internal bool IsInOutPointer
+        {
+            get
+            {
+                var parentRow = Parent as TiaAndSTep7DataBlockRow;
+                if (parentRow == null || !parentRow.isInOut)
+                    return false;
+                switch (_datatype)
+                {
+                    case S7DataRowType.STRING:
+                    case S7DataRowType.DATE_AND_TIME:
+                    case S7DataRowType.STRUCT:
+                    case S7DataRowType.UDT:
+                    case S7DataRowType.FB:
+                    case S7DataRowType.SFB:
+                        return true;
+                    default:
+                        return IsArray;
+                }
+            }
+        }
+
+        public override int ByteLength
+        {
+            get
+            {
+                const int pointerLength = 6;
+                return IsInOutPointer ? pointerLength : base.ByteLength;
+            }
+        }
         
         public override S7DataRowType DataType
         {
