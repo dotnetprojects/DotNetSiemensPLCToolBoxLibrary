@@ -1,5 +1,4 @@
 ﻿using System.Collections.Generic;
-using System.IO;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks.Step7V5;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes.Projectfolders.Step7V5;
@@ -148,6 +147,12 @@ namespace ToolBoxLibUnitTests
 			ClassicAssert.AreEqual(18, ((S7DataRow)innerArray.Children[2]).BlockAddress.ByteAddress);
 			ClassicAssert.AreEqual(20, ((S7DataRow)secondElement.Children[1]).BlockAddress.ByteAddress);
 			ClassicAssert.AreEqual(28, ((S7DataRow)test.Children[1]).BlockAddress.ByteAddress);
+
+			var expanded = new S7DataBlock { StructureFromString = test }.GetArrayExpandedStructure();
+			var lastInnerElement = (S7DataRow)expanded.Children[1].Children[2];
+			ClassicAssert.AreEqual("X[3]", lastInnerElement.Name);
+			ClassicAssert.AreEqual(18, lastInnerElement.BlockAddress.ByteAddress);
+			ClassicAssert.AreEqual(28, ((S7DataRow)expanded.Children[2]).BlockAddress.ByteAddress);
 		}
 
 		[Test]
@@ -166,14 +171,45 @@ namespace ToolBoxLibUnitTests
 			ClassicAssert.AreEqual((byte)22, ((S7DataRow)secondElement.Children[1]).Value);
 		}
 
-		[Test]
-		public void TestDeclarationLongerThanActualValuesThrows()
+		[TestCase(false)]
+		[TestCase(true)]
+		public void TestPublicExpansionKeepsArrayOfStructAddresses(bool expandArrays)
+		{
+			var txt = "\r\nSTRUCT\r\n A : ARRAY  [1 .. 2 ] OF\r\n STRUCT\r\n  X : INT ;\t\r\n END_STRUCT ;\t\r\n B : INT ;\t\r\nEND_STRUCT ;\t";
+			var block = new S7DataBlock
+			{
+				StructureFromString = ParseDataBlock(txt, new S7ConvertingOptions { ExpandArrays = expandArrays })
+			};
+
+			var expanded = block.GetArrayExpandedStructure();
+
+			ClassicAssert.AreEqual(3, expanded.Children.Count);
+			ClassicAssert.AreEqual("X", expanded.Children[0].Children[0].Name);
+			ClassicAssert.AreEqual("X", expanded.Children[1].Children[0].Name);
+			ClassicAssert.AreEqual(2, ((S7DataRow)expanded.Children[1].Children[0]).BlockAddress.ByteAddress);
+			ClassicAssert.AreEqual(4, ((S7DataRow)expanded.Children[2]).BlockAddress.ByteAddress);
+		}
+
+		[TestCase(new byte[] { 0x00, 0x05 })]
+		[TestCase(new byte[] { 0x00, 0x05, 0x24, 0x01, 0x15, 0x10 })]
+		public void TestPartialActualValuesKeepCompleteFields(byte[] actualValues)
 		{
 			var txt = "\r\n  STRUCT \t\r\n   COUNT : INT ;\t\r\n   STAMP : DATE_AND_TIME ;\t\r\n  END_STRUCT ;\t";
-			var actualValues = new byte[] { 0x00, 0x05, 0x24, 0x01, 0x15, 0x10 };
-			var options = new S7ConvertingOptions { UseDBActualValues = true };
+			var test = ParseDataBlock(txt, new S7ConvertingOptions { UseDBActualValues = true }, actualValues);
 
-			Assert.Throws<InvalidDataException>(() => ParseDataBlock(txt, options, actualValues));
+			ClassicAssert.AreEqual((short)5, ((S7DataRow)test.Children[0]).Value);
+			ClassicAssert.IsNull(((S7DataRow)test.Children[1]).Value);
+		}
+
+		[TestCase(new byte[] { 10 }, null)]
+		[TestCase(new byte[] { 10, 2, 65 }, null)]
+		[TestCase(new byte[] { 10, 1, 65 }, "'A'")]
+		public void TestPartialActualValuesUseStringHeaderLength(byte[] actualValues, string expected)
+		{
+			var txt = "\r\nSTRUCT\r\n S : STRING  [10 ];\t\r\nEND_STRUCT ;\t";
+			var test = ParseDataBlock(txt, new S7ConvertingOptions { UseDBActualValues = true }, actualValues);
+
+			ClassicAssert.AreEqual(expected, ((S7DataRow)test.Children[0]).Value);
 		}
 
 		private const string InstanceDbWithComplexInOut =
@@ -192,6 +228,25 @@ namespace ToolBoxLibUnitTests
 			ClassicAssert.AreEqual(20, ((S7DataRow)inOut.Children[3]).BlockAddress.ByteAddress);
 			ClassicAssert.AreEqual(22, ((S7DataRow)test.Children[2].Children[0]).BlockAddress.ByteAddress);
 			ClassicAssert.AreEqual(24, test.ByteLength);
+		}
+
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void TestAddressLookupPreservesInOutPointerLayout(bool expandArrays)
+		{
+			var block = new S7DataBlock
+			{
+				IsInstanceDB = true,
+				StructureFromString = ParseDataBlock(InstanceDbWithComplexInOut,
+					new S7ConvertingOptions { ExpandArrays = expandArrays })
+			};
+			var inOut = block.Structure.Children[1];
+			var table = (S7DataRow)inOut.Children[2];
+			var count = (S7DataRow)inOut.Children[3];
+
+			ClassicAssert.AreEqual("TABLE", block.GetDataRowWithAddress(table.BlockAddress)?.Name);
+			ClassicAssert.AreEqual("COUNT", block.GetDataRowWithAddress(count.BlockAddress)?.Name);
 		}
 
 		[Test]

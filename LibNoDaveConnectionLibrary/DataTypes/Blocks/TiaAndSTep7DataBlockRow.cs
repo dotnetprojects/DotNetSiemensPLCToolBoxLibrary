@@ -50,6 +50,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
         //was a elemnt in a array
         internal bool WasArray { get; set; }
 
+        internal bool HasExpandedArrayElements =>
+            IsArray && Children?.Count > 0 && ((TiaAndSTep7DataBlockRow)Children[0]).WasArray;
+
         public string BlockAddressInDbFormat
         {
             get
@@ -130,7 +133,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
             TiaAndSTep7DataBlockRow retVal = (TiaAndSTep7DataBlockRow)this.DeepCopy();
             retVal._children = new List<IDataRow>();
 
-            if (Children != null)
+            bool expandArray = IsArray &&
+                (DataType != S7DataRowType.CHAR || myExpOpt.ExpandCharArrays) &&
+                !(this is S7DataRow s7Row && s7Row.IsInOutPointer);
+            bool alreadyExpanded = HasExpandedArrayElements;
+
+            if (Children != null && (!alreadyExpanded || expandArray))
             {
                 if (this.Parent == null || ((TiaAndSTep7DataBlockRow)this.Parent).isInOut == false || myExpOpt.ExpandSubChildInINOUT)
                     foreach (TiaAndSTep7DataBlockRow plcDataRow in this.Children)
@@ -140,7 +148,10 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
                     }
             }
 
-            if (this.IsArray && (this.DataType != S7DataRowType.CHAR || myExpOpt.ExpandCharArrays))
+            if (expandArray && alreadyExpanded)
+                return retVal.Children.Cast<TiaAndSTep7DataBlockRow>().ToList();
+
+            if (expandArray)
             {
                 List<TiaAndSTep7DataBlockRow> arrAsList = new List<TiaAndSTep7DataBlockRow>();
 
@@ -206,6 +217,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
                 var s7DataRow = col[n];
                 if (n == col.Count - 1 || address < ((DataBlockRow)col[n + 1]).BlockAddress)
                 {
+                    if (s7DataRow is S7DataRow pointerRow && pointerRow.IsInOutPointer)
+                    {
+                        if (pointerRow.BlockAddress == address)
+                            return pointerRow;
+                        continue;
+                    }
                     if (((DataBlockRow)s7DataRow).BlockAddress == address && (s7DataRow.Children == null || s7DataRow.Children.Count == 0))
                         return ((DataBlockRow)s7DataRow);
                     //fix for finding the absoluteaddress of a string
@@ -355,9 +372,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks
                                 if (tmp.ByteAddress % 2 != 0)
                                     tmp.ByteAddress++;
                                 size = tmp.ByteAddress - ((TiaAndSTep7DataBlockRow)Children[0])._BlockAddress.ByteAddress;
-                                //Expanded array elements already span the whole array
-                                bool childrenAreArrayElements = ((TiaAndSTep7DataBlockRow)Children[0]).WasArray;
-                                if (IsArray && !childrenAreArrayElements)
+                                if (IsArray && !HasExpandedArrayElements)
                                 {
                                     size *= this.GetArrayLines();
                                 }

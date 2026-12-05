@@ -26,7 +26,6 @@
 */
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 
 using DotNetSiemensPLCToolBoxLibrary.Communication.LibNoDave;
@@ -605,7 +604,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
             // Only get actual values for DBs
             if (myConvOpt.UseDBActualValues && blkTP == PLCBlockType.DB && actualValues != null)
             {
-                FillActualValuesInCompleteDataBlock(parameterRoot, actualValues);
+                FillActualValuesInDataBlock(parameterRoot, actualValues);
             }
 
             return parameterRoot;
@@ -623,7 +622,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
             }
 
             //The elements of an IN_OUT array are not stored in the instance DB
-            if (!row.IsArray || row.IsInOutPointer)
+            if (!row.IsArray || row.IsInOutPointer || row.HasExpandedArrayElements)
             {
                 return;
             }
@@ -642,20 +641,6 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
 
             row.Clear();
             row.AddRange(elements);
-        }
-
-        /// <summary>
-        /// A declaration longer than the stored actual values means the declaration was parsed with a wrong layout,
-        /// so every value read with it could come from the wrong address.
-        /// </summary>
-        private static void FillActualValuesInCompleteDataBlock(S7DataRow dbDeclaration, byte[] actualValues)
-        {
-            int declarationLength = dbDeclaration.ByteLength;
-            if (declarationLength > actualValues.Length)
-            {
-                throw new InvalidDataException($"The DB declaration is {declarationLength} bytes long, but only {actualValues.Length} bytes of actual values are stored.");
-            }
-            FillActualValuesInDataBlock(dbDeclaration, actualValues);
         }
 
         /// <summary>
@@ -1125,7 +1110,26 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
         /// <returns>the parsed value acording to the given datatyep and adress. If the datatype is invalid (such as struct) it returns Null</returns>
         internal static object GetVarCurrentValue(S7DataRowType dataType, byte[] data, ByteBitAddress valpos)
         {
-            if (data == null || valpos.ByteAddress >= data.Length) return null;
+            int offset = valpos.ByteAddress;
+            if (data == null || offset < 0 || offset >= data.Length)
+                return null;
+
+            int availableBytes = data.Length - offset;
+            int requiredBytes = dataType switch
+            {
+                S7DataRowType.WORD or S7DataRowType.INT or S7DataRowType.DATE or S7DataRowType.S5TIME or
+                S7DataRowType.TIMER or S7DataRowType.COUNTER or S7DataRowType.BLOCK_FB or S7DataRowType.BLOCK_DB or
+                S7DataRowType.BLOCK_FC or S7DataRowType.BLOCK_SDB or S7DataRowType.UDT => 2,
+                S7DataRowType.DWORD or S7DataRowType.DINT or S7DataRowType.REAL or S7DataRowType.TIME_OF_DAY or
+                S7DataRowType.TIME => 4,
+                S7DataRowType.POINTER => 6,
+                S7DataRowType.DATE_AND_TIME => 8,
+                S7DataRowType.ANY => 10,
+                S7DataRowType.STRING => 2,
+                _ => 1,
+            };
+            if (availableBytes < requiredBytes)
+                return null;
 
             //Parse Value from data depending on its interface type
             object Result;
@@ -1198,7 +1202,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                     break;
                 case S7DataRowType.STRING:
                     { // 'STRING';
-                        Result = Helper.GetS7String(valpos.ByteAddress, -1, data);
+                        Result = data[offset + 1] <= availableBytes - 2
+                            ? Helper.GetS7String(offset, -1, data)
+                            : null;
                     }
                     break;
                 case S7DataRowType.TIMER:
