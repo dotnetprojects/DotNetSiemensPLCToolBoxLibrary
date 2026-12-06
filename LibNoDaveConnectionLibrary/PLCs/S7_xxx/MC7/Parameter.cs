@@ -559,13 +559,6 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                             //    addRW.Value = GetVarTypeVal((byte)addRW.DataType, actualValues, ref Valpos);
                             //}
 
-                            if (myConvOpt.ExpandArrays && blkTP == PLCBlockType.DB && addRW.IsArray)
-                            {
-                                var arrayMembers = addRW._GetExpandedChlidren(new S7DataBlockExpandOptions());
-
-                                addRW.AddRange(arrayMembers);
-                            }
-
                             akDataRow.Add(addRW);
                             ParaList.Add(tmpName);
 
@@ -602,6 +595,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                 parameterRoot.Add(parameterTEMP);
             }
 
+            //Arrays of STRUCT or UDT only know their members once the whole declaration is parsed
+            if (myConvOpt.ExpandArrays && blkTP == PLCBlockType.DB)
+            {
+                ExpandArrayRows(parameterRoot);
+            }
+
             // Only get actual values for DBs
             if (myConvOpt.UseDBActualValues && blkTP == PLCBlockType.DB && actualValues != null)
             {
@@ -612,6 +611,39 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
         }
 
         /// <summary>
+        /// Replaces the children of every array row with one row per array element.
+        /// The members of an array of STRUCT or UDT describe one element, so each element gets its own copy of them.
+        /// </summary>
+        private static void ExpandArrayRows(S7DataRow row)
+        {
+            foreach (S7DataRow child in row.Children)
+            {
+                ExpandArrayRows(child);
+            }
+
+            //The elements of an IN_OUT array are not stored in the instance DB
+            if (!row.IsArray || row.IsInOutPointer || row.HasExpandedArrayElements)
+            {
+                return;
+            }
+
+            var elementMembers = row.Children.Cast<S7DataRow>().ToList();
+            var elementTemplate = (S7DataRow)row.DeepCopy();
+            elementTemplate.Clear();
+            var elements = elementTemplate._GetExpandedChlidren(new S7DataBlockExpandOptions());
+            foreach (var element in elements)
+            {
+                foreach (var member in elementMembers)
+                {
+                    element.Add(member.DeepCopy());
+                }
+            }
+
+            row.Clear();
+            row.AddRange(elements);
+        }
+
+        /// <summary>
         /// Find and assign the Actual value of an Intervace to an given S7Datarow
         /// </summary>
         /// <param name="row"></param>
@@ -619,6 +651,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
         /// <param name="valuePos">OUT: an pointer for tracking the current value position in the parsing process</param>
         internal static void FillActualValuesInDataBlock(S7DataRow DbDeclaration, byte[] actualValues)
         {
+            //Only the pointer is stored in the instance DB, so there is no value to read
+            if (DbDeclaration.IsInOutPointer)
+            {
+                return;
+            }
+
             //only valid datatypes will return an "Value" all other will return null
             DbDeclaration.Value = GetVarCurrentValue(DbDeclaration.DataType, actualValues, DbDeclaration.BlockAddress);
 
@@ -1072,7 +1110,26 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
         /// <returns>the parsed value acording to the given datatyep and adress. If the datatype is invalid (such as struct) it returns Null</returns>
         internal static object GetVarCurrentValue(S7DataRowType dataType, byte[] data, ByteBitAddress valpos)
         {
-            if (data == null || valpos.ByteAddress >= data.Length) return null;
+            int offset = valpos.ByteAddress;
+            if (data == null || offset < 0 || offset >= data.Length)
+                return null;
+
+            int availableBytes = data.Length - offset;
+            int requiredBytes = dataType switch
+            {
+                S7DataRowType.WORD or S7DataRowType.INT or S7DataRowType.DATE or S7DataRowType.S5TIME or
+                S7DataRowType.TIMER or S7DataRowType.COUNTER or S7DataRowType.BLOCK_FB or S7DataRowType.BLOCK_DB or
+                S7DataRowType.BLOCK_FC or S7DataRowType.BLOCK_SDB or S7DataRowType.UDT => 2,
+                S7DataRowType.DWORD or S7DataRowType.DINT or S7DataRowType.REAL or S7DataRowType.TIME_OF_DAY or
+                S7DataRowType.TIME => 4,
+                S7DataRowType.POINTER => 6,
+                S7DataRowType.DATE_AND_TIME => 8,
+                S7DataRowType.ANY => 10,
+                S7DataRowType.STRING => 2,
+                _ => 1,
+            };
+            if (availableBytes < requiredBytes)
+                return null;
 
             //Parse Value from data depending on its interface type
             object Result;
@@ -1145,7 +1202,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7
                     break;
                 case S7DataRowType.STRING:
                     { // 'STRING';
-                        Result = Helper.GetS7String(valpos.ByteAddress, -1, data);
+                        Result = data[offset + 1] <= availableBytes - 2
+                            ? Helper.GetS7String(offset, -1, data)
+                            : null;
                     }
                     break;
                 case S7DataRowType.TIMER:
