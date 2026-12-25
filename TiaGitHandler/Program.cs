@@ -275,9 +275,10 @@ namespace TiaGitHandler
             List<string> skippedBlocksList = new List<string>();
             ParseFolder(prj.ProjectStructure, exportPath, skippedBlocksList);
             prj.ExportTextlists(prj.ProjectStructure, exportPath);
+            prj.ExportAlarmTexts(prj.ProjectStructure, exportPath);
 
             var xlsxFiles = Directory.GetFiles(exportPath, "*.xlsx", SearchOption.AllDirectories);
-            foreach (var xlsxFile in xlsxFiles.Where(x => x.Contains("plcalarmtextlistgroup")))
+            foreach (var xlsxFile in xlsxFiles.Where(x => string.Equals(Path.GetFileName(Path.GetDirectoryName(x)), "plcalarmtextlistgroup", StringComparison.OrdinalIgnoreCase)))
             {
                 var fileInfo = new FileInfo(xlsxFile);
                 using (var package = new ExcelPackage(fileInfo))

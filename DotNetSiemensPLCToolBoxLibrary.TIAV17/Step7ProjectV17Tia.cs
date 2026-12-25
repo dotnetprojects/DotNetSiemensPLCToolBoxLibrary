@@ -35,6 +35,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Projectfiles.V17
 
         private Siemens.Engineering.Project tiapProject;
 
+        public override void ExportAlarmTexts(ProjectFolder folder, string exportPath)
+        {
+            PlcAlarmExport.Export(tiapProject, folder.Name, exportPath);
+        }
+
         public virtual void Dispose()
         {
             tiaPortal.Dispose();

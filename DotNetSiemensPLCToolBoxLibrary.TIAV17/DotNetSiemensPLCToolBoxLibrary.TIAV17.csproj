@@ -41,4 +41,7 @@
 	</Reference>
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\TiaShared\PlcAlarmExport.cs" Link="PlcAlarmExport.cs" />
+  </ItemGroup>
 </Project>
