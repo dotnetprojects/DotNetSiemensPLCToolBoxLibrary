@@ -1,7 +1,6 @@
 Used external DLLs:
 
 AvalonDock       : http://avalondock.codeplex.com/
-LibNoDave        : http://libnodave.sourceforge.net/
 SharpZipLib      : http://www.icsharpcode.net/opensource/sharpziplib/
 AvalonEdit       : http://www.avalonedit.net/
 JFKCommonLibrary : https://github.com/jogibear9988/JFKCommonLibrary

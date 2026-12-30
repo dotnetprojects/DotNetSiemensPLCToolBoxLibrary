@@ -1,6 +1,6 @@
 ﻿Info about WPFToolboxForSiemensPLCs
 
-It is a Library for Connecting to PLCs with LibNoDave!
+This library connects to S5 and S7 PLCs.
 
 It also includes the Management of the Siemens S7 Procet files.
 
@@ -13,7 +13,6 @@ It also includes the Management of the Siemens S7 Procet files.
 Used extern Librarys:
 
 AvalonDock  : http://avalondock.codeplex.com/
-LibNoDave   : http://libnodave.sourceforge.net/
 SharpZipLib : http://www.icsharpcode.net/opensource/sharpziplib/
 AvalonEdit  : http://www.avalonedit.net/
 
@@ -29,7 +28,7 @@ as this Library is also!
 
 
 Additional Info
-When you want to use the communication Functions, be sure, that you copy libnodave.dll from the externalDlls Directory to your Project!
+Only S7ONLINE requires the Siemens S7onlinx.dll driver on Windows.
 
 
 Global Todo List:

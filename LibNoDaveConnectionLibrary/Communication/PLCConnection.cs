@@ -1,6 +1,5 @@
 ﻿/*
- This implements a high level Wrapper between libnodave.dll and applications written
- in MS .Net languages.
+ High-level PLC access for .NET applications.
  
  This ConnectionLibrary was written by Jochen Kuehner
  * http://jfk-solutuions.de/
@@ -34,22 +33,18 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Net;
 using System.Threading;
 using System.Timers;
 using System.Linq;
 using DotNetSiemensPLCToolBoxLibrary.Communication.FetchWrite;
 using DotNetSiemensPLCToolBoxLibrary.Communication.LibNoDave;
-using DotNetSiemensPLCToolBoxLibrary.Communication.Library;
+using DotNetSiemensPLCToolBoxLibrary.Communication.Managed;
 using DotNetSiemensPLCToolBoxLibrary.Communication.S7_xxx;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks.Step7V5;
 using DotNetSiemensPLCToolBoxLibrary.General;
 using DotNetSiemensPLCToolBoxLibrary.PLCs.S7_xxx.MC7;
-using Microsoft.Win32;
 using ThreadState = System.Threading.ThreadState;
-using System.Net.Sockets;
-using System.Threading.Tasks;
 using System.Text;
 
 /*
@@ -153,281 +148,75 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             get { return Configuration.ConnectionName; }
         }
 
-        private bool _netlinkReseted = false;
+        private bool netLinkReset;
 
         public event Action<PLCConnection> PlcDisconnected;
         public event Action<PLCConnection> PlcConnected;
 
-        //LibNoDave used types
-        private libnodave.daveOSserialType _fds;
-        private TcpClient _tcpClient;
-        private libnodave.daveInterface _di = null; //dave Interface
         public IDaveConnection _dc = null;
-        private Func<int, string> _errorCodeConverter;
+        private int debugLevel;
 
         private FetchWriteConnection _fetchWriteConnection;
 
         public bool VerboseLogging { get; set; }
 
-        private async Task ConnectAsync(TimeSpan connectTimeout)
-        {
-            _fds.rfd = IntPtr.Zero;
-
-            if (_tcpClient != null)
-            {
-                var ptr = _tcpClient?.Client?.Handle;
-                Logger?.Invoke("socket thread - close old socket :" + (ptr.HasValue ? ptr.ToString() : ""));
-                _tcpClient.Close();
-                _tcpClient = null;
-            }
-
-            string ip = null;
-            try
-            {
-                IPAddress[] addresslist = Dns.GetHostAddresses(_configuration.CpuIP);
-                foreach (var ipAddress in addresslist)
-                {
-                    if (ipAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                    {
-                        ip = ipAddress.ToString();
-                        break;
-                    }
-                }
-            }
-            catch (Exception)
-            { }
-
-            Logger?.Invoke("socket thread try to connect");
-
-            if (ip == null)
-                ip = _configuration.CpuIP;
-
-            _tcpClient = new TcpClient();
-            var cancelTask = Task.Delay(connectTimeout);
-            var connectTask = _tcpClient.ConnectAsync(IPAddress.Parse(ip), _configuration.Port);
-
-            //double await so if cancelTask throws exception, this throws it
-            await await Task.WhenAny(connectTask, cancelTask).ConfigureAwait(false);
-
-            if (cancelTask.IsCompleted)
-            {
-                throw new Exception("Timed out");
-            }
-
-            Logger?.Invoke("socket thread - got socket pointer:" + _tcpClient.Client.Handle.ToString());
-
-            _fds.rfd = _tcpClient.Client.Handle;
-        }
-
         #region General
         /// <summary>
         /// Connect to the PLC with the selected Configuration
-        /// /// </summary>
+        /// </summary>
         public void Connect()
         {
             lock (lockObj)
             {
+                if (_NeedDispose) Dispose();
                 _NeedDispose = true;
-
-                //Debugging for LibNoDave
-                libnodave.daveSetDebug(0x0); //turn off libnodave log messages to console
-                //libnodave.daveSetDebug(0x1ffff);
-
-                //_configuration.ReloadConfiguration();
-
-                //if (hwnd == 0 && _configuration.ConnectionType == 50)
-                //    throw new Exception("Error: You can only use the S7Online Connection when you specify the HWND Parameter on the Connect Function");
-
-                //This Jump mark is used when the Netlink Reset is activated!
-                NLAgain:
-                var connectionType = (int)_configuration.ConnectionType;
-                #region Setup Port/Adapter
-                //LibNodave Verbindung aufbauen
-                switch (_configuration.ConnectionType)
+                if (_configuration.ConnectionType == LibNodaveConnectionTypes.Fetch_Write_Active)
                 {
-                    case LibNodaveConnectionTypes.MPI_über_Serial_Adapter:
-                    case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Andrews_Version_without_STX:
-                    case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Step_7_Version:
-                    case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Adrews_Version_with_STX:
-                    case LibNodaveConnectionTypes.PPI_über_Serial_Adapter:
-                        _errorCodeConverter = libnodave.daveStrerror;
-                        _fds.rfd = libnodave.setPort(_configuration.ComPort, _configuration.ComPortSpeed, (int)_configuration.ComPortParity);
-                        break;
-
-                    case LibNodaveConnectionTypes.AS_511:
-                        _errorCodeConverter = libnodave.daveStrerror;
-                        _fds.rfd = libnodave.setPort(_configuration.ComPort, _configuration.ComPortSpeed, (int)_configuration.ComPortParity);
-                        break;
-
-#if !IPHONE
-                    case LibNodaveConnectionTypes.Use_Step7_DLL:
-                    case LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP:
-                    case LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection:
-                        connectionType = 50;
-                        _errorCodeConverter = libnodave.daveStrerror;
-                        _fds.rfd = libnodave.openS7online(_configuration.EntryPoint, 0);
-                        if (_fds.rfd.ToInt32() == -1)
-                        {
-                            _NeedDispose = false;
-                            throw new Exception("Error: " + libnodave.daveStrS7onlineError());
-                        }
-                        break;
-#endif
-
-                    case LibNodaveConnectionTypes.ISO_over_TCP:
-                    case LibNodaveConnectionTypes.ISO_over_TCP_CP_243:
-                    case LibNodaveConnectionTypes.Netlink_lite:
-                    case LibNodaveConnectionTypes.Netlink_lite_PPI:
-                    case LibNodaveConnectionTypes.Netlink_Pro:
-                        _errorCodeConverter = libnodave.daveStrerror;
-                        ConnectAsync(TimeSpan.FromMilliseconds(_configuration.TimeoutIPConnect.TotalMilliseconds)).Wait();
-                        break;
-
-                    case LibNodaveConnectionTypes.Fetch_Write_Active:
-                        _fetchWriteConnection = new FetchWriteConnection(this.Configuration);
-                        _fetchWriteConnection.Connect();
-                        Connected = true;
-                        return;
-
-                    //case 9050:
-                    //    _errorCodeConverter = Connection.daveStrerror;
-                    //    _dc = new S7onlineNETdave(_configuration);
-                    //    break;
-                    case LibNodaveConnectionTypes.ISO_over_TCP_Managed:
-                        _errorCodeConverter = Connection.daveStrerror;
-                        _dc = new TcpNETdave(_configuration);
-                        break;
+                    _fetchWriteConnection = new FetchWriteConnection(Configuration);
+                    _fetchWriteConnection.Connect();
+                    Connected = true;
+                    return;
                 }
 
-                //if it is an Non manged version, using libnodave. Enums > 9000 are Managed implemntations
-                if ((int)_configuration.ConnectionType < 9000)
+                _configuration.ConnectionName ??= Guid.NewGuid().ToString();
+                IDaveConnection session = _configuration.ConnectionType == LibNodaveConnectionTypes.AS_511
+                    ? new As511Connection(_configuration)
+                    : new S7Connection(_configuration);
+                if (debugLevel != 0 && session is S7Connection s7) s7.Trace = Logger;
+                try
                 {
-
-                    //if the socket handle still has its default value after connection
-                    //this means it was an IP connection type, and it did not succed
-                    if (_fds.rfd == IntPtr.Zero && _configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL && _configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP && _configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection)
+                    if (_configuration.NetLinkReset && !netLinkReset &&
+                        (_configuration.ConnectionType == LibNodaveConnectionTypes.Netlink_lite ||
+                         _configuration.ConnectionType == LibNodaveConnectionTypes.Netlink_lite_PPI))
                     {
-                        _NeedDispose = false;
-                        throw new Exception("Error: Timeout Connecting the IP (" + _configuration.CpuIP + ":" +
-                                            _configuration.Port + ")");
+                        CheckStatus(session.resetIBH());
+                        netLinkReset = true;
+                        Thread.Sleep(1000);
                     }
-
-                    //if the read handle is still null or even has an error code, except for Simatic NEt connectoins
-                    if ((_configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL && _configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP && _configuration.ConnectionType != LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection && _fds.rfd.ToInt32() == 0) || _fds.rfd.ToInt32() < 0)
-                    {
-                        _NeedDispose = false;
-                        throw new Exception(
-                            "Error: Could not creating the Physical Interface (Maybe wrong IP, COM-Port not Ready,...)");
-                    }
-
-                    //The connection was successfull
-                    _fds.wfd = _fds.rfd;
+                    CheckStatus(session.connectPLC());
+                    _dc = session;
                 }
-
-                if (_configuration.ConnectionName == null)
-                    _configuration.ConnectionName = Guid.NewGuid().ToString();
-
-                #endregion
-
-                #region Create the Interface
-                //Create the Interface
-                if ((int)_configuration.ConnectionType < 9000) //Enums > 9000 are Managed implemntations
+                catch
                 {
-                    //Dave Interface Erzeugen
-                    _di = new libnodave.daveInterface(_fds, _configuration.ConnectionName, _configuration.LokalMpi, connectionType, (int)_configuration.BusSpeed);
-
-                    //Timeout setzen...
-                    _di.setTimeout((int)_configuration.TimeoutMicroseconds); //WARNING! setTimeout needs value in Microseconds
-
-                    //Dave Interface initialisieren
-                    var initret = _di.initAdapter();
-                    if (initret != 0)
-                        throw new PLCException("Error: (Interface) (Code: " + initret.ToString() + ") " + _errorCodeConverter(initret), initret);
-                }
-
-                //Get S7OnlineType - To detect if is a IPConnection 
-                bool IPConnection = false;
-
-                var connectiontypeNumber = (int)_configuration.PLCConnectionType;
-                var routingConnectiontypeNumber = (int)_configuration.RoutingPLCConnectionType;
-#if !IPHONE
-                if (_configuration.ConnectionType == LibNodaveConnectionTypes.Use_Step7_DLL)
-                {
-                    IPConnection = true;
-                }
-                else if (_configuration.ConnectionType == LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP)
-                {
-                    IPConnection = false;
-                }
-                else if (_configuration.ConnectionType == LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection)
-                {
-                    IPConnection = false;
-
-                    RegistryKey myConnectionKey =
-                        Registry.LocalMachine.CreateSubKey("SOFTWARE\\Siemens\\SINEC\\LogNames\\" +
-                                                           _configuration.EntryPoint);
-                    string tmpDevice = (string)myConnectionKey.GetValue("LogDevice");
-                    string retVal = "";
-                    if (tmpDevice != "")
-                    {
-                        myConnectionKey =
-                            Registry.LocalMachine.CreateSubKey("SOFTWARE\\Siemens\\SINEC\\LogDevices\\" + tmpDevice);
-                        retVal = (string)myConnectionKey.GetValue("L4_PROTOCOL");
-                    }
-                    if (retVal == "TCPIP" || retVal == "ISO")
-                        IPConnection = true;
-                }
-
-                //Get S7OnlineType - To detect if is a IPConnection
-#endif
-                #endregion
-
-                #region Create Connection
-                if (_configuration.ConnectionType == LibNodaveConnectionTypes.AS_511)
-                {
-                    _dc = new libnodave.daveConnection(_di, _configuration.CpuMpi, 0, 0);
-                }
-                else if ((int)_configuration.ConnectionType < 9000) //Enums > 9000 are Managed implemntations
-                {
-                    _dc = new libnodave.daveConnection(_di, _configuration.CpuMpi, _configuration.CpuIP, IPConnection,
-                        _configuration.CpuRack, _configuration.CpuSlot, _configuration.Routing,
-                        _configuration.RoutingSubnet1, _configuration.RoutingSubnet2,
-                        _configuration.RoutingDestinationRack, _configuration.RoutingDestinationSlot,
-                        _configuration.RoutingDestination, connectiontypeNumber,
-                        routingConnectiontypeNumber);
-                }
-                else
-                {
-
-                }
-                #endregion
-
-                #region Connect PLC
-                if (_configuration.NetLinkReset && !_netlinkReseted && (_configuration.ConnectionType == LibNodaveConnectionTypes.Netlink_lite || _configuration.ConnectionType == LibNodaveConnectionTypes.Netlink_lite_PPI))
-                {
-                    _dc.resetIBH();
-                    _netlinkReseted = true;
-                    System.Threading.Thread.Sleep(1000);
-                    goto NLAgain;
-                }
-
-                var ret = _dc.connectPLC();
-                if (ret == -1)
-                {
+                    session.disconnectPLC();
                     _dc = null;
-                    throw new Exception("Error: CPU not available! Maybe wrong IP or MPI Address or Rack/Slot or ...");
+                    _NeedDispose = false;
+                    throw;
                 }
-                if (ret != 0)
-                    throw new PLCException("Error: (Connection) (Code: " + ret.ToString() + ") " + _errorCodeConverter(ret), ret);
-
-                Connected = true;
-
-                if (Logger != null)
-                    Logger("PLC Connection created");
-
-                PlcConnected?.Invoke(this);
-                #endregion
+                OnConnected();
             }
+        }
+
+        private static void CheckStatus(int status)
+        {
+            if (status != 0) throw new PLCException(status);
+        }
+
+        private void OnConnected()
+        {
+            Connected = true;
+            Logger?.Invoke("PLC Connection created");
+            PlcConnected?.Invoke(this);
         }
 
         /// <summary>
@@ -436,7 +225,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// </summary>
         void CheckConnection()
         {
-            if (Connected && _dc == null)
+            if (Connected && (_dc == null && _fetchWriteConnection == null ||
+                _dc is S7Connection session && !session.IsOpen || _dc is As511Connection s5 && !s5.IsOpen))
                 Connected = false;
 
             if (Connected)
@@ -473,7 +263,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 CheckConnection();
 
                 if (_dc != null)
-                    _dc.stop();
+                    CheckStatus(_dc.stop());
             }
         }
 
@@ -488,7 +278,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 CheckConnection();
 
                 if (_dc != null)
-                    _dc.start();
+                    CheckStatus(_dc.start());
             }
         }
 
@@ -528,7 +318,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 CheckConnection();
 
                 if (_dc != null)
-                    _dc.daveSetPLCTime(tm);
+                    CheckStatus(_dc.daveSetPLCTime(tm));
             }
         }
 
@@ -578,6 +368,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                         byte[] rdata, rparam;
                         int res = myConn._dc.daveRecieveData(out rdata, out rparam);
+                        CheckStatus(res);
+                        if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
 
                         if (rparam[10] == 0xd0 && rparam[11] == 0xa5)
                             throw new Exception("Error, the Commands are not excetuted");
@@ -949,10 +741,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     byte[] rdata, rparam;
                     int res = _dc.daveGetPDUData(myPDU, out rdata, out rparam);
+                    CheckStatus(res);
+                    if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
 
                     byte[] stid = new byte[] { rparam[6], rparam[7] };
 
-                    if (rparam[10] != 0x00 && rparam[11] != 0x00) // 0xd05f
+                    if (rparam[10] != 0x00 || rparam[11] != 0x00) // 0xd05f
                         throw new Exception("Error Requesting Block Status, Error Code: 0x" +
                             rparam[10].ToString("X").PadLeft(2, '0') + rparam[11].ToString("X").PadLeft(2, '0'));
 
@@ -978,7 +772,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     byte[] buffer = new byte[40];
                     int ret = _dc.readSZL(0x232, 4, buffer);
 
-                    if (ret < 0)
+                    if (ret != 0)
                         throw new PLCException(ret);
                     if (buffer[1] != 0x04)
                         throw new WPFToolboxForSiemensPLCsException(
@@ -1019,9 +813,10 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     byte[] rdata, rparam;
                     int res = _dc.daveGetPDUData(myPDU, out rdata, out rparam);
 
-                    if (rparam[10] == 0xd6 && rparam[11] == 0x02)
+                    if (res == 0xd602 || (rparam != null && rparam.Length >= 12 && rparam[10] == 0xd6 && rparam[11] == 0x02))
                         return false;
-                    //throw new Exception("Wrong Password");
+                    CheckStatus(res);
+                    if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
                     return true;
                 }
                 return false;
@@ -1054,7 +849,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     if (ret == 54273)
                         return DataTypes.PLCState.NotSupported;
-                    if (ret < 0)
+                    if (ret != 0)
                         throw new PLCException(ret);
                     if (buffer[10] == 1 && buffer[11] == 1)
                         return DataTypes.PLCState.Starting;
@@ -1194,7 +989,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 if (_dc != null)
                 {
                     int res = 0;
-                    libnodave.PDU PDU = new libnodave.PDU();
+                    var PDU = _dc.createPDU();
                     byte[] Para = { 0, 1, 18, 4, 17, 67, 1, 0 };
                     byte[] Data = null; //no data part for this message
 
@@ -1203,13 +998,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     if (res != 0)
                         throw new PLCException(res);
 
-                    //Wait for Respond
-                    byte[] RecData = null;
-                    byte[] RecPara = null;
-
-                    res = _dc.daveRecieveData(out RecData, out RecPara);
-                    if (!(res == 0))
-                        throw new PLCException(res);
+                    byte[] RecData;
+                    res = _dc.daveGetPDUData(PDU, out RecData, out _);
+                    CheckStatus(res);
+                    if (RecData == null || RecData.Length < 4 || RecData.Length % 4 != 0)
+                        throw new PLCException(-1024);
 
                     //Parse Response data
                     Dictionary<PLCBlockType, int> dict = new Dictionary<PLCBlockType, int>();
@@ -1268,7 +1061,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 //   Byte 2-6    : Block Number formated as "0" padded ASCII Number. So the maximum number is 99999
                 //   Byte 7      : 'A' Identifier for end of request
                 int res = 0;
-                libnodave.PDU PDU = new libnodave.PDU();
+                var PDU = _dc.createPDU();
                 byte[] Para = { 0, 1, 18, 4, 17, 67, 3, 0 };
                 byte[] Data = { 48, 48, 48, 48, 48, 49, 48, 65 }; //Fill request with out default Block type and Block number = 1
 
@@ -1296,6 +1089,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 if (!(res == 0))
                     throw new PLCException(res);
 
+                if (RecData.Length < 10) throw new PLCException(-1024);
                 //Trim first 10 bytes from header
                 byte[] MC7Code = new byte[RecData.Length - 10];
                 Array.Copy(RecData, 10, MC7Code, 0, MC7Code.Length);
@@ -1509,7 +1303,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     }
                     if (blk == DataTypes.PLCBlockType.AllBlocks || nr <= 0)
                         throw new Exception("Unsupported Block Type!");
-                    _dc.deleteProgramBlock(Helper.GetPLCBlockTypeForBlockList(blk), nr);
+                    CheckStatus(_dc.deleteProgramBlock(Helper.GetPLCBlockTypeForBlockList(blk), nr));
                 }
             }
         }
@@ -1542,7 +1336,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     //SIZE(WORD) 4,5
                     //COUNT(WORD) 6,7
 
-                    if (ret < 0)
+                    if (ret != 0)
                         throw new PLCException(ret);
 
                     retVal.SzlId = (short)(buffer[1] + buffer[0] * 256);
@@ -1719,7 +1513,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     //SIZE(WORD) 4,5
                     //COUNT(WORD) 6,7
 
-                    if (ret < 0)
+                    if (ret != 0)
                         throw new PLCException(ret);
 
                     int cnt = buffer[7] + buffer[6] * 256;
@@ -1755,7 +1549,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     int ret = _dc.readSZL(0xA0, 0, buffer);
 
                     if (ret < 0)
-                        throw new Exception("Error: " + _errorCodeConverter(ret));
+                        throw new Exception("Error: " + libnodave.daveStrerror(ret));
 
                     int cnt = buffer[7] + buffer[6] * 256;
 
@@ -1776,6 +1570,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             }
         }
 
+        private void RunMemoryService(byte[] parameters)
+        {
+            if (!(_dc is S7Connection session)) throw new PLCException(-131);
+            CheckStatus(session.MemoryService(parameters));
+        }
+
         /// <summary>
         /// Compress the Memory of the PLC. This performs an "de-fragmentation" of the PLCs memory 
         /// in order to produce bigger "chunks" of free memory.
@@ -1787,29 +1587,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             {
                 CheckConnection();
 
-                //This is a very slow function, so increase the timeout
-                int Timeout = _di.getTimeout();
-                _di.setTimeout(Timeout * 10);
-
-                int res = 0;
-                libnodave.PDU PDU = new libnodave.PDU();
                 byte[] Para = { 0x28, 0, 0, 0, 0, 0, 0, 0xFD, 0, 0x00, 5, (byte)'_', (byte)'G', (byte)'A', (byte)'R', (byte)'B' };
-                byte[] Data = null; //no data part for this message
-
-                //Send Request
-                res = _dc.daveBuildAndSendPDU(PDU, Para, Data);
-                if (res != 0)
-                    throw new PLCException(res);
-
-                //Wait for Respond
-                byte[] RecData = null;
-                byte[] RecPara = null;
-
-                res = _dc.daveRecieveData(out RecData, out RecPara);
-                _di.setTimeout(Timeout * 10); //Restore original Timeout
-
-                if (!(res == 0))
-                    throw new PLCException(res);
+                RunMemoryService(Para);
             }
         }
 
@@ -1822,29 +1601,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             {
                 CheckConnection();
 
-                //This is a very slow function, so increase the timeout
-                int Timeout = _di.getTimeout();
-                _di.setTimeout(Timeout * 10);
-
-                int res = 0;
-                libnodave.PDU PDU = new libnodave.PDU();
                 byte[] Para = { 0x28, 0, 0, 0, 0, 0, 0, 0xfd, 0, 2, (byte)'E', (byte)'P', 5, (byte)'_', (byte)'M', (byte)'O', (byte)'D', (byte)'U' };
-                byte[] Data = null; //no data part for this message
-
-                //Send Request
-                res = _dc.daveBuildAndSendPDU(PDU, Para, Data);
-                if (res != 0)
-                    throw new PLCException(res);
-
-                //Wait for Respond
-                byte[] RecData = null;
-                byte[] RecPara = null;
-
-                res = _dc.daveRecieveData(out RecData, out RecPara);
-                _di.setTimeout(Timeout * 10); //Restore original Timeout
-
-                if (!(res == 0))
-                    throw new PLCException(res);
+                RunMemoryService(Para);
             }
         }
         #endregion
@@ -1890,6 +1648,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                         byte[] rdata, rparam;
                         int res = myConn._dc.daveRecieveData(out rdata, out rparam);
+                        CheckStatus(res);
+                        if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
 
                         //Todo: Look what error codes exist when using vartab, the following ones are from Diag Data!
                         if (rparam[10] == 0xd0 && rparam[11] == 0xa5)
@@ -2060,10 +1820,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                 byte[] rdata, rparam;
                 int res = _dc.daveRecieveData(out rdata, out rparam);
+                CheckStatus(res);
+                if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
 
                 byte[] stid = new byte[] {rparam[6], rparam[7]};
 
-                if (rparam[10] != 0x00 && rparam[11] != 0x00) // 0xd05f
+                if (rparam[10] != 0x00 || rparam[11] != 0x00) // 0xd05f
                     throw new Exception("Error Reading Tags with Var Tab Functions, Error Code: 0x" +
                                         rparam[10].ToString("X").PadLeft(2, '0') +
                                         rparam[11].ToString("X").PadLeft(2, '0'));
@@ -2190,10 +1952,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                 byte[] rdata, rparam;
                 int res = _dc.daveRecieveData(out rdata, out rparam);
+                CheckStatus(res);
+                if (rparam == null || rparam.Length < 12) throw new PLCException(-1024);
 
                 byte[] stid = new byte[] {rparam[6], rparam[7]};
 
-                if (rparam[10] != 0x00 && rparam[11] != 0x00) // 0xd05f
+                if (rparam[10] != 0x00 || rparam[11] != 0x00) // 0xd05f
                     throw new Exception("Error Wrting Tags with VarTab Functions, Error Code: 0x" +
                                         rparam[10].ToString("X").PadLeft(2, '0') +
                                         rparam[11].ToString("X").PadLeft(2, '0'));
@@ -2275,7 +2039,10 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         private int GetPduSize()
         {
             if (ForcedPduSize.HasValue)
-                return ForcedPduSize.Value;
+            {
+                if (ForcedPduSize <= 32) throw new PLCException(-132);
+                return Math.Min(ForcedPduSize.Value, _dc.getMaxPDULen());
+            }
 
             return _dc.getMaxPDULen();
         }
@@ -2473,6 +2240,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     byte[] completeData = new byte[completeReadSize];
 
 
+                    if (completeReadSize == 0) return;
                     //Get the Maximum Answer Len for One PDU
                     int maxReadSize = GetPduSize() - 32; //32 = Header
 
@@ -2481,7 +2249,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     if (maxReadSize > 208 && readTagList.First() is PLCNckTag && ((PLCNckTag)readTagList.First()).NckArea == NCK_Area.AreaFeedDrive)
                         maxReadSize = 208;
 
-                    int maxReadVar = (maxReadSize / (this.Configuration.UseShortDataBlockRequest ? 7 : 12)) + 1; //12 Header Größe Variablenanfrage
+                    int maxReadVar = (maxReadSize / (this.Configuration.UseShortDataBlockRequest ? 9 : 12)) + 1; //12 Header Größe Variablenanfrage
                     List<int> readenSizes = new List<int>(maxReadVar);
                     List<bool> usedShortRequest = new List<bool>(maxReadVar);
                     List<bool> tagWasSplitted = new List<bool>(maxReadVar);
@@ -2513,7 +2281,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                         if (libNoDaveValue.TagDataSource == MemoryArea.Datablock && this._configuration.UseShortDataBlockRequest)
                         {
                             shortDbRequest = true;
-                            askSize = 7;
+                            askSize = 9;
                         }
 
                         bool symbolicTag = false;
@@ -2522,7 +2290,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                         if (!string.IsNullOrEmpty(libNoDaveValue.SymbolicAccessKey))
                         {
-                            askSize = 4 + libNoDaveValue.SymbolicAccessKey.Length;
+                            askSize = 4 + libNoDaveValue.SymbolicAccessKey.Length / 2;
                             symbolicTag = true;
                         }
                         //Save the Byte Address in anthoer Variable, because if we split the Read Request, we need not the real Start Address
@@ -2534,7 +2302,13 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                         int readSize = libNoDaveValue._internalGetSize();
 
-                        const int HeaderTagSize = 4; //Todo: If I use the Short Request, the Header in the answer is 5 Bytes, not 4! Look how to do this...
+                        // Short DB requests carry a one-byte count and an extra status byte.
+                        if (shortDbRequest && (readSize > 255 || akByteAddress > 65535 || symbolicTag))
+                        {
+                            shortDbRequest = false;
+                            if (!symbolicTag) askSize = 12;
+                        }
+                        int HeaderTagSize = shortDbRequest ? 5 : 4;
 
                         tryAgain:
                         int readSizeWithHeader = readSize + HeaderTagSize; //HeaderTagSize Bytes Header for each Tag
@@ -2587,7 +2361,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                     else
                                         tagWasSplitted.Add(false);
 
-                                    gesReadSize += restBytes;
+                                    gesReadSize += restBytes + HeaderTagSize;
 
                                     akByteAddress += restBytes;
 
@@ -2598,6 +2372,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                 }
                                 #endregion
                             }
+                            if (anzVar == 0) throw new PLCException(-132);
                             var rs = _dc.getResultSet();
                             int res;
                             //lock (lockObj)
@@ -2650,7 +2425,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                                currentRead.ToString() + Environment.NewLine +
                                                Environment.NewLine;
 
-                                    throw new PLCException("Error (2): " + _errorCodeConverter(res) + details, res);
+                                    throw new PLCException("Error (2): " + libnodave.daveStrerror(res) + details, res);
                                 }
                                 else
                                 {
@@ -2682,6 +2457,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                 currentRead.Clear();
                             anzVar = 0;
                             gesAskSize = 0;
+                            lastRequestWasAUnevenRequest = false;
                             Monitor.Enter(lockObj, ref lockObtained);
                             myPDU = _dc.prepareReadRequest();
                             gesReadSize = 0;
@@ -2786,7 +2562,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                 details += "variables " + string.Join(";", readTagList.Select(x => x.ValueName ?? "")) + Environment.NewLine;
                                 details += "readsizes " + string.Join(";", readenSizes) + Environment.NewLine;
                                 details += "usedShortRequest " + string.Join(";", usedShortRequest) + Environment.NewLine;
-                                throw new PLCException("Error (3): " + _errorCodeConverter(res) + details, res);
+                                throw new PLCException("Error (3): " + libnodave.daveStrerror(res) + details, res);
                             }
                             else
                             {
@@ -3042,6 +2818,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
             if (value is PLCNckTag)
             {
+                if (Configuration.ConnectionType == LibNodaveConnectionTypes.AS_511) throw new PLCException(-131);
                 ReadValues(new[] { value });
                 return;
             }
@@ -3067,7 +2844,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     byte[] myBuff = new byte[readSize];
 
                     if (value.TagDataSource != MemoryArea.Datablock &&
-                        value.TagDataSource != MemoryArea.InstanceDatablock)
+                        value.TagDataSource != MemoryArea.InstanceDatablock && value.TagDataSource != MemoryArea.S5_DX)
                         value.DataBlockNumber = 0;
 
 
@@ -3124,6 +2901,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         {
             if (value is PLCNckTag)
             {
+                if (Configuration.ConnectionType == LibNodaveConnectionTypes.AS_511) throw new PLCException(-131);
                 WriteValues(new[] { value });
                 return;
             }
@@ -3152,7 +2930,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     value._putControlValueIntoBuffer(myBuff, 0);
 
                     if (value.TagDataSource != MemoryArea.Datablock &&
-                        value.TagDataSource != MemoryArea.InstanceDatablock)
+                        value.TagDataSource != MemoryArea.InstanceDatablock && value.TagDataSource != MemoryArea.S5_DX)
                         value.DataBlockNumber = 0;
 
                     int res;
@@ -3238,6 +3016,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         {
             lock (lockObj)
             {
+                if (Configuration.ConnectionType == LibNodaveConnectionTypes.AS_511)
+                {
+                    foreach (var tag in valueList) WriteValue(tag);
+                    return;
+                }
                 CheckConnection();
 
                 if (Configuration.ConnectionType == LibNodaveConnectionTypes.Fetch_Write_Active || Configuration.ConnectionType == LibNodaveConnectionTypes.Fetch_Write_Passive)
@@ -3352,6 +3135,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     //Get the Maximum Answer Len for One PDU
                     int maxWriteSize = GetPduSize() - 32; //32 = Header
+                    if (maxWriteSize <= 16) throw new PLCException(-132);
                     int gesWriteSize = 0;
 
                     //int maxWriteVar = 12; //Is this limit reality? Maybe this is somewhere in the system Data...
@@ -3360,7 +3144,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     int splitPos = 0;
 
-                    libnodave.resultSet rs;
+                    IresultSet rs;
                     int res;
 
                     var myPDU = _dc.prepareWriteRequest();
@@ -3372,13 +3156,15 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                         var currVal = valueListT[0];
                         var currValSize = currVal._internalGetSize();
 
-                        if (!(currVal is PLCNckTag) && gesWriteSize < maxWriteSize && //Maximale Byte Anzahl noch nicht erreicht
+                        // Each write value starts on an even boundary in the data section.
+                        if ((gesWriteSize & 1) != 0) gesWriteSize++;
+                        if (!(currVal is PLCNckTag) && gesWriteSize + tagHeaderSize < maxWriteSize &&
                             /*anzWriteVar < maxWriteVar &&*/
                             ( //maximale Variablenanzahl noch nicht erreicht                        
                                 splitPos != 0 || //Value ist schon gesplitted
                                 !currVal.DontSplitValue || //Value Kann gesplitted Werden
                                 currValSize + tagHeaderSize > maxWriteSize || //Value ist größer als ein request
-                                gesWriteSize + currValSize + tagHeaderSize < maxWriteSize)) //Value passt noch rein
+                                gesWriteSize + currValSize + tagHeaderSize <= maxWriteSize)) //Value passt noch rein
                         {
                             //Add Var to Request...
 
@@ -3452,9 +3238,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                         else
                         {
                             //Send Request
-                            rs = new libnodave.resultSet();
+                            rs = _dc.getResultSet();
 
-                            if (currVal is PLCNckTag)
+                            if (currVal is PLCNckTag && gesWriteSize == 0)
                             {
                                 byte[] wrt = new byte[currValSize];
                                 currVal._putControlValueIntoBuffer(wrt, 0);
@@ -3498,6 +3284,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                                 this.autoDisconnect();
                                 return;
                             }
+                            if (res != 0) throw new PLCException(res);
                             anzWriteVar = 0;
                             gesWriteSize = 0;
                             myPDU = _dc.prepareWriteRequest();
@@ -3506,7 +3293,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     if (gesWriteSize > 0)
                     {
-                        rs = new libnodave.resultSet();
+                        rs = _dc.getResultSet();
                         lock (lockObj)
                         {
                             res = _dc.execWriteRequest(myPDU, rs);
@@ -3519,6 +3306,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                             this.autoDisconnect();
                             return;
                         }
+                        if (res != 0) throw new PLCException(res);
                     }
                 }
             }
@@ -3529,7 +3317,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
         public void PI_Service(string piservice, string[] param)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             int res = _dc.PI_StartNC(piservice, param, param.Length);
 
             if (AutoDisconnect && res == -1025)
@@ -3551,7 +3339,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public byte[] BinaryUploadFromNC(string fullFileName, bool F_XFER = false)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             byte[] id = new byte[4];
             List<byte> lRet = new List<byte>();
             string file = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
@@ -3579,7 +3367,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 }
             } while (more != 0);
 
-            res = _dc.endUploadNC(id);
+            int endStatus = _dc.endUploadNC(id);
+            if (res == 0) res = endStatus;
             if (res != 0)
                 throw new Exception("BinaryUploadFromNC: " + res);
 
@@ -3594,7 +3383,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public string UploadFromNC(string fullFileName, bool F_XFER = true)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             byte[] id = new byte[4];
             string ret = string.Empty;
             string file = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
@@ -3618,7 +3407,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                 ret += System.Text.Encoding.Default.GetString(buffer, 0, len);
             } while (more != 0);
 
-            res = _dc.endUploadNC(id);
+            int endStatus = _dc.endUploadNC(id);
+            if (res == 0) res = endStatus;
             if (res != 0)
                 throw new Exception("UploadFromNC: " + res);
 
@@ -3634,7 +3424,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public string UploadFromNC(string fullFileName, int size, bool F_XFER = true)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             string ret = string.Empty;
             string filename = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
 
@@ -3662,7 +3452,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public byte[] BinaryUploadNcFile(string fullFileName, int size = 0, bool F_XFER = false)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             string filename = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
 
             if (size == 0)
@@ -3692,7 +3482,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public string UploadNcFile(string fullFileName, int size = 0, bool F_XFER = true)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             string ret = string.Empty;
             string filename = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
 
@@ -3701,29 +3491,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             if (F_XFER)
                 PI_Service("_N_F_XFER", new string[] { "P01", fullFileName });
 
-#if daveDebug
-            libnodave.daveSetDebug(0x1ffff);
-#endif
 
             int length = 0;
             byte[] buffer = new byte[size];
             int res = _dc.daveGetNcFile(filename, buffer, ref length);
 
-#if daveDebug
-            var a = libnodave.daveGetDebug();
-
-            if (res != 0)
-                for (int i = 0; i < buffer.Length; i++)
-                {
-                    if (buffer[i] == 0)
-                    {
-                        length = i;
-                        break;
-                    }
-                }
-
-            libnodave.daveSetDebug(0);
-#endif
 
             if (res != 0)
                 throw new Exception("UploadNcFile: " + res);
@@ -3743,7 +3515,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <returns></returns>
         public int UploadNcFileSize(string fullFileName, bool F_XFER = true)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
             string filename = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
 
             if (filename.ToUpper().EndsWith("WPD") || filename.ToUpper().EndsWith("DIR"))
@@ -3752,16 +3524,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
             if (F_XFER)
                 PI_Service("_N_F_XFER", new string[] { "P01", fullFileName });
 
-#if daveDebug
-            libnodave.daveSetDebug(0x1ffff);
-#endif
 
             int length = 0;
             int res = _dc.daveGetNcFileSize(filename, ref length);
-
-#if daveDebug
-            libnodave.daveSetDebug(0);
-#endif
 
             if (res != 0)
                 throw new Exception("UploadNcFileSize: " + res);
@@ -3776,7 +3541,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         /// <param name="data">Data of the file</param>
         public void DownloadToNC(string fullFileName, string ts, string data)
         {
-            libnodave.resultSet rs = new libnodave.resultSet();
+            CheckConnection();
 
             string filename = fullFileName.Remove(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') + 1 : 0);
             string path = fullFileName.Substring(0, fullFileName.LastIndexOf('/') > 0 ? fullFileName.LastIndexOf('/') : fullFileName.Length);
@@ -3793,7 +3558,6 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         {
             int size = 32767;
 
-            libnodave.resultSet rs = new libnodave.resultSet();
             List<int> lRet = new List<int>();
 
             try
@@ -3978,57 +3742,27 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         #region Debug
         public void SetDaveDebug(int newDebugLevel = 0)
         {
-            libnodave.daveSetDebug(newDebugLevel);
+            debugLevel = newDebugLevel;
+            if (_dc is S7Connection session)
+                session.Trace = newDebugLevel == 0 ? null : Logger;
         }
         #endregion
 
         public void Dispose()
         {
-            Connected = false;
-            if (_NeedDispose)
+            lock (lockObj)
             {
-                _NeedDispose = false;
-
-                if (_fetchWriteConnection != null)
-                    _fetchWriteConnection.Dispose();
-
-                if (_dc != null)
-                    _dc.disconnectPLC();
-                _dc = null;
-
-                if (_di != null)
-                    _di.disconnectAdapter();
-                _di = null;
-
-                if (_configuration != null)
-                    switch (_configuration.ConnectionType)
-                    {
-                        case LibNodaveConnectionTypes.MPI_über_Serial_Adapter:
-                        case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Andrews_Version_without_STX:
-                        case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Step_7_Version:
-                        case LibNodaveConnectionTypes.MPI_über_Serial_Adapter_Adrews_Version_with_STX:
-                        case LibNodaveConnectionTypes.PPI_über_Serial_Adapter:
-                        case LibNodaveConnectionTypes.AS_511:
-                            libnodave.closePort(_fds.rfd);
-                            break;
-                        case LibNodaveConnectionTypes.Use_Step7_DLL:
-                        case LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP:
-                        case LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection:
-                            libnodave.closeS7online(_fds.rfd);
-                            break;
-                        case LibNodaveConnectionTypes.ISO_over_TCP:
-                        case LibNodaveConnectionTypes.ISO_over_TCP_CP_243:
-                        case LibNodaveConnectionTypes.Netlink_lite:
-                        case LibNodaveConnectionTypes.Netlink_lite_PPI:
-                        case LibNodaveConnectionTypes.Netlink_Pro:
-                            _tcpClient.Close();
-                            _tcpClient = null;
-                            _fds.rfd = IntPtr.Zero;
-                            break;
-                    }
+                Connected = false;
+                if (_NeedDispose)
+                {
+                    _NeedDispose = false;
+                    _fetchWriteConnection?.Dispose();
+                    _fetchWriteConnection = null;
+                    _dc?.disconnectPLC();
+                    _dc = null;
+                }
+                _dbSizes = null;
             }
-
-            _dbSizes = null;
         }
     }
 }

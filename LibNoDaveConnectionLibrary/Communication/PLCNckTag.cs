@@ -1,8 +1,5 @@
 ﻿using DotNetSiemensPLCToolBoxLibrary.DataTypes;
 /*
- This implements a high level Wrapper between libnodave.dll and applications written
- in MS .Net languages.
- 
  This ConnectionLibrary was written by Jochen Kuehner
  * http://jfk-solutuions.de/
  * 

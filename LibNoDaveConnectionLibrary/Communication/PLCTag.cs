@@ -1,7 +1,4 @@
 ﻿/*
- This implements a high level Wrapper between libnodave.dll and applications written
- in MS .Net languages.
- 
  This ConnectionLibrary was written by Jochen Kuehner
  * http://jfk-solutuions.de/
  * 
@@ -253,7 +250,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         {
             get
             {
-                if (this.TagDataSource == MemoryArea.Datablock || this.TagDataSource == MemoryArea.InstanceDatablock)
+                if (this.TagDataSource == MemoryArea.Datablock || this.TagDataSource == MemoryArea.InstanceDatablock ||
+                    this.TagDataSource == MemoryArea.S5_DX)
                     return _datablockNumber > 0 ? _datablockNumber : 1;
                 else
                     return 0;

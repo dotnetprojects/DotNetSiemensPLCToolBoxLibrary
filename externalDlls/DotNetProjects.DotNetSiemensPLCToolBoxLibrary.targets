@@ -16,13 +16,5 @@
       <Link>DotNetSiemensPLCToolBoxLibrary.TIAV14SP1.pdb</Link>
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
-	<None Include="$(MSBuildThisFileDirectory)libnodave_jfkmod.dll">
-      <Link>libnodave_jfkmod.dll</Link>
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
-	<None Include="$(MSBuildThisFileDirectory)libnodave_jfkmod64.dll">
-      <Link>libnodave_jfkmod64.dll</Link>
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
   </ItemGroup>
 </Project>
