@@ -247,6 +247,66 @@ namespace ToolBoxLibUnitTests
             plc.PLCStart();
         });
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public Task FailedSplitReadPreservesNextTag(bool failFirst) => Session(s =>
+        {
+            // A 240-byte PDU leaves 204 bytes for the first chunk of this 206-byte tag.
+            Expect(s, "320100000000000E00000401120A100200CC000184000000");
+            Reply(s, failFirst
+                ? "320300000000000200040000040105000000"
+                : "320300000000000200D000000401FF040660" + new string('A', 408));
+            Expect(s, "320100000001001A00000402120A10020002000184000660120A10020002000284000000");
+            Reply(s, failFirst
+                ? "3203000000010002000C00000402FF040010BBBBFF0400101234"
+                : "3203000000010002000A0000040205000000FF0400101234");
+        }, plc =>
+        {
+            var split = new PLCTag("DB1.DBB0") { TagDataType = TagDataType.ByteArray, ArraySize = 206 };
+            var next = new PLCTag("DB2.DBW0");
+            plc.ReadValues(new[] { split, next }, false);
+            Assert.That(split.ItemDoesNotExist, Is.True);
+            Assert.That(split.Value, Is.Null);
+            Assert.That(next.Value, Is.EqualTo(0x1234));
+        });
+
+        [Test]
+        public Task ShortDbRejectsTruncatedWord() => Session(s =>
+        {
+            Expect(s, "320100000000000B000004011207B0010200010000");
+            Reply(s, "3203000000000002000600000401FF090002FF12");
+        }, plc =>
+        {
+            plc.Configuration.UseShortDataBlockRequest = true;
+            var tag = new PLCTag("DB1.DBW0");
+            var error = Assert.Throws<PLCException>(() => plc.ReadValues(new[] { tag }, false));
+            Assert.That(error.ErrorCode, Is.EqualTo(-1024));
+        });
+
+        [Test]
+        public Task ShortDbAcceptsStatusOnlyForMissingWord() => Session(s =>
+        {
+            Expect(s, "320100000000000B000004011207B0010200010000");
+            Reply(s, "3203000000000002000500000401FF0900010A");
+        }, plc =>
+        {
+            plc.Configuration.UseShortDataBlockRequest = true;
+            var tag = new PLCTag("DB1.DBW0");
+            plc.ReadValues(new[] { tag }, false);
+            Assert.That(tag.ItemDoesNotExist, Is.True);
+        });
+
+        [Test]
+        public Task BlockCountPropagatesDataError() => Session(s =>
+        {
+            Expect(s, "320700000000000800000001120411430100");
+            Reply(s, "320700000000000C00040001120812830100000000000A000000");
+        }, plc =>
+        {
+            var error = Assert.Throws<PLCException>(() => plc.PLCGetBlockCount());
+            Assert.That(error.ErrorCode, Is.EqualTo(10));
+        });
+
         [Test]
         public Task ShortDbReadsIncludeStatusAndPadding() => Session(s =>
         {

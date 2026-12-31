@@ -2258,7 +2258,32 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
 
                     int gesReadSize = 0;
                     int positionInCompleteData = 0;
-                    int akVar = 0;
+                    bool tagMissing = false;
+
+                    // Reserve the entire tag's range even if a chunk fails in another PDU.
+                    void StoreReadResults(IresultSet results)
+                    {
+                        for (int i = 0; i < readenSizes.Count; i++)
+                        {
+                            int size = readenSizes[i];
+                            int offset = usedShortRequest[i] ? 1 : 0;
+                            var bytes = new byte[size + offset];
+                            int status = _dc.useResultBuffer(results, i, bytes);
+                            if (status == 5 || status == 10)
+                                tagMissing = true;
+                            else if (status != 0)
+                                throw new PLCException($"Read item {i} of {readenSizes.Count}: {libnodave.daveStrerror(status)}", status);
+                            else if (!tagMissing)
+                                Array.Copy(bytes, offset, completeData, positionInCompleteData, size);
+
+                            positionInCompleteData += size;
+                            if (!tagWasSplitted[i])
+                            {
+                                NotExistedValue.Add(tagMissing);
+                                tagMissing = false;
+                            }
+                        }
+                    }
                     int anzVar = 0;
                     int anzReadVar = 0;
 
@@ -2402,57 +2427,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                             else if (res != 0)
                                 throw new PLCException(res);
 
-                            //Save the Read Data to a User Byte Array (Because we use this in the libnodavevalue class!)                    
-                            for (akVar = 0; akVar < anzVar; akVar++)
-                            {
-                                byte[] myBuff = new byte[gesReadSize];
-
-                                res = _dc.useResultBuffer(rs, akVar, myBuff);
-                                if (res == 10 || res == 5)
-                                {
-                                    if (!tagWasSplitted[akVar])
-                                        NotExistedValue.Add(true);
-                                }
-                                else if (res != 0)
-                                {
-                                    var details = Environment.NewLine + Environment.NewLine + "AnzVar " +
-                                                   anzVar.ToString() + "; akVar " + akVar.ToString() +
-                                                   Environment.NewLine;
-
-                                    details += "readsizes " + string.Join(";", readenSizes) + Environment.NewLine;
-                                    details += "usedShortRequest " + string.Join(";", usedShortRequest) + Environment.NewLine;
-                                    details += Environment.NewLine + Environment.NewLine +
-                                               currentRead.ToString() + Environment.NewLine +
-                                               Environment.NewLine;
-
-                                    throw new PLCException("Error (2): " + libnodave.daveStrerror(res) + details, res);
-                                }
-                                else
-                                {
-                                    int myBuffStart = 0;
-                                    if (usedShortRequest[akVar])
-                                        myBuffStart = 1;
-                                    if (usedShortRequest[akVar] && (myBuff[0] == 10 || myBuff[0] == 5))
-                                    {
-                                        if (!tagWasSplitted[akVar])
-                                            NotExistedValue.Add(true);
-                                    }
-                                    else
-                                    {
-                                        if (!tagWasSplitted[akVar])
-                                            NotExistedValue.Add(false);
-                                        Array.Copy(myBuff, myBuffStart, completeData, positionInCompleteData, readenSizes[akVar]);
-                                        positionInCompleteData += readenSizes[akVar];
-                                    }
-                                    //for (int n = 0; n < readenSizes[akVar]; n++)
-                                    //{
-                                    //    completeData[positionInCompleteData++] = myBuff[n]; //Convert.ToByte(_dc.getU8());
-                                    //}
-                                }
-                            }
-
-                            //rs = null;
-                            //myPDU = null;
+                            StoreReadResults(rs);
                             if (currentRead.Length > 0)
                                 currentRead.Clear();
                             anzVar = 0;
@@ -2541,51 +2516,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                         else if (res != 0 && res != 10)
                             throw new PLCException(res);
 
-                        //positionInCompleteData = 0;
-                        //Save the Read Data to a User Byte Array (Because we use this in the libnodavevalue class!)
-
-                        for (akVar = 0; akVar < anzVar; akVar++)
-                        {
-                            byte[] myBuff = new byte[ /* gesReadSize */readenSizes[akVar] + 1];
-
-                            res = _dc.useResultBuffer(rs, akVar, myBuff);
-                            if (res == 10 || res == 5)
-                            {
-                                NotExistedValue.Add(true);
-                            }
-                            else if (res != 0)
-                            {
-                                var details = Environment.NewLine + Environment.NewLine + "AnzVar " +
-                                                   anzVar.ToString() + "; akVar " + akVar.ToString() +
-                                                   Environment.NewLine;
-
-                                details += "variables " + string.Join(";", readTagList.Select(x => x.ValueName ?? "")) + Environment.NewLine;
-                                details += "readsizes " + string.Join(";", readenSizes) + Environment.NewLine;
-                                details += "usedShortRequest " + string.Join(";", usedShortRequest) + Environment.NewLine;
-                                throw new PLCException("Error (3): " + libnodave.daveStrerror(res) + details, res);
-                            }
-                            else
-                            {
-                                int myBuffStart = 0;
-                                if (usedShortRequest[akVar])
-                                    myBuffStart = 1;
-
-                                if (usedShortRequest[akVar] && (myBuff[0] == 10 || myBuff[0] == 5))
-                                {
-                                    NotExistedValue.Add(true);
-                                }
-                                else
-                                {
-                                    NotExistedValue.Add(false);
-                                    Array.Copy(myBuff, myBuffStart, completeData, positionInCompleteData, readenSizes[akVar]);
-                                    positionInCompleteData += readenSizes[akVar];
-                                }
-                                //for (int n = 0; n < readenSizes[akVar]; n++)
-                                //{
-                                //    completeData[positionInCompleteData++] = myBuff[n]; // Convert.ToByte(_dc.getU8());
-                                //}
-                            }
-                        }
+                        StoreReadResults(rs);
                     }
 
                     if (lockObtained)
@@ -2600,13 +2531,13 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                         {
                             value.ItemDoesNotExist = false;
                             value._readValueFromBuffer(completeData, buffPos);
-                            buffPos += value._internalGetSize();
                         }
                         else
                         {
                             value.ItemDoesNotExist = true;
                             value._setValueProp = null;
                         }
+                        buffPos += value._internalGetSize();
                         nr++;
                     }
                 }

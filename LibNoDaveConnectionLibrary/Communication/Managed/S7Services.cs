@@ -15,7 +15,7 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
         private S7Frame UserJob(byte[] parameters, byte[] payload) =>
             Exchange(new S7Frame(7, NextReference(), parameters, UserData(payload)).Encode());
 
-        private static byte[] Payload(S7Frame response)
+        private static int ValidatePayload(S7Frame response)
         {
             var p = response.Parameters;
             var d = response.Data;
@@ -26,8 +26,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
             int length = Word(d, 2);
             if (d[1] == 4 || d[1] == 5) length = (length + 7) / 8;
             if (length > d.Length - 4) throw new StatusException(-1024);
-            return Slice(d, 4, length);
+            return length;
         }
+
+        private static byte[] Payload(S7Frame response) =>
+            Slice(response.Data, 4, ValidatePayload(response));
 
         // Raw diagnostic and VAT services distinguish the initial reply from a later indication.
         public int daveBuildAndSendPDU(IPDU p, byte[] parameters, byte[] data)
@@ -38,8 +41,9 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
             {
                 request.Response = parameters[0] == 0x28 ? Job(parameters, data)
                     : Exchange(new S7Frame(7, NextReference(), parameters, data == null ? null : UserData(data)).Encode());
-                var reply = request.Response.Parameters;
-                return reply.Length == 12 ? Word(reply, 10) : 0;
+                // Keep the raw response for callers, but validate both service and data status.
+                if (request.Response.Type == 7) ValidatePayload(request.Response);
+                return 0;
             });
         }
 

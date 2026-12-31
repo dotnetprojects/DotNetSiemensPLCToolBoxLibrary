@@ -45,11 +45,13 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
                         default: return -129;
                     }
                 }
-                // A successful but short item must never be padded with zeroes by ReadValues.
-                if (error == 0 && request.ExpectedSize(i) > 0 && length != request.ExpectedSize(i))
-                    return -1024;
                 pos += 4;
                 if (length > data.Length - pos) return -1024;
+                var expected = request.ExpectedSize(i);
+                // A short DB result has its own status byte, even when the outer item succeeded.
+                if (error == 0 && expected.ShortDb && length > 0 && data[pos] != 0xff)
+                    error = data[pos] == 0 ? -125 : data[pos];
+                if (error == 0 && expected.Size > 0 && length != expected.Size) return -1024;
                 results.Items.Add((error, Slice(data, pos, length)));
                 pos += length + (length & 1);
             }

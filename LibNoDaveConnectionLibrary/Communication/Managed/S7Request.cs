@@ -12,8 +12,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
         public IntPtr pointer { get; set; }
         private readonly List<byte> parameters;
         private readonly List<byte> data = new List<byte>();
-        private readonly List<int> expectedSizes = new List<int>();
-        internal int ExpectedSize(int index) => expectedSizes[index];
+        private readonly List<(int Size, bool ShortDb)> expectedSizes = new List<(int, bool)>();
+        internal (int Size, bool ShortDb) ExpectedSize(int index) => expectedSizes[index];
         internal S7Frame Response;
         internal int Status;
         internal int Count => parameters[1];
@@ -24,11 +24,11 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
         internal byte[] Encode(int reference) =>
             new S7Frame(1, reference, parameters.ToArray(), data.ToArray()).Encode();
 
-        private void Add(byte[] spec, int expectedSize = 0)
+        private void Add(byte[] spec, int expectedSize = 0, bool shortDb = false)
         {
             checked { parameters[1]++; }
             parameters.AddRange(spec);
-            if (Function == 4) expectedSizes.Add(expectedSize);
+            if (Function == 4) expectedSizes.Add((expectedSize, shortDb));
         }
 
         private void Variable(int area, int db, int start, int count, bool bit, bool write)
@@ -73,7 +73,8 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication.Managed
         }
 
         public void addDbRead400ToReadRequest(int db, int offset, int count) =>
-            Add(Join(new byte[] { 0x12, 7, 0xb0, 1, checked((byte)count) }, Bytes(db), Bytes(offset)));
+            Add(Join(new byte[] { 0x12, 7, 0xb0, 1, checked((byte)count) }, Bytes(db), Bytes(offset)),
+                count + 1, shortDb: true);
 
         public void daveAddFillByteToReadRequest() => parameters.Add(0);
 
