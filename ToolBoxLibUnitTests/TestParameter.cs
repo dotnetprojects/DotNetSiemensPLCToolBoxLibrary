@@ -14,7 +14,10 @@ namespace ToolBoxLibUnitTests
         [SetUp]
         public void Setup()
         {
-            System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo ("en");
+            // Match the AWL fixtures independently of the platform ICU version.
+            var culture = new System.Globalization.CultureInfo("en");
+            culture.DateTimeFormat.LongTimePattern = "h:mm:ss tt";
+            System.Threading.Thread.CurrentThread.CurrentCulture = culture;
         }
 
         //The bin files are plain dumps obtained via an call to "PLCConnection.PLCGetBlockInMC7(...)"

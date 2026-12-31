@@ -12,9 +12,6 @@ using System.Text;
 using System.Windows.Forms;
 using DotNetSiemensPLCToolBoxLibrary;
 using DotNetSiemensPLCToolBoxLibrary.Communication;
-using DotNetSiemensPLCToolBoxLibrary.Communication.Library;
-using DotNetSiemensPLCToolBoxLibrary.Communication.Library.Interfaces;
-using DotNetSiemensPLCToolBoxLibrary.Communication.Library.Pdus;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes.Blocks.Step7V5;
 using DotNetSiemensPLCToolBoxLibrary.DataTypes.Projectfolders;
@@ -110,7 +107,6 @@ namespace SimpleCSharpDemonstration
 
         }
 
-        private Connection aa, bb;
 
 
         private byte[] getBytes(int value)

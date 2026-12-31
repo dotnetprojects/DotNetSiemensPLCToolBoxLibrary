@@ -24,3 +24,5 @@ jobs:
       run: dotnet restore DotNetSiemensPLCToolBoxLibrary.sln
     - name: Build
       run: dotnet build DotNetSiemensPLCToolBoxLibrary.sln
+    - name: Test PLC library on Linux
+      run: dotnet test ToolBoxLibUnitTests/ToolBoxLibUnitTests.csproj --no-build

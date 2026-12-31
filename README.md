@@ -15,6 +15,49 @@ Description
 A CSharp Library for working with Siemens Step5 and Step7 Projects, connecting to S5 or S7 PLC's. 
 This Library also works under Mono/MonoTouch
 
+S5 and S7 communication
+==============================
+
+`PLCConnection` uses managed C# for ISO-on-TCP (including S7 routing and CP 243),
+NetLink Lite/Pro, serial MPI/PPI and S5 AS511. Existing ISO configurations (122 and 9122)
+select the same implementation. No configuration change is needed.
+
+```csharp
+using DotNetSiemensPLCToolBoxLibrary.Communication;
+
+using var plc = new PLCConnection(new PLCConnectionConfiguration
+{
+    CpuIP = "192.168.1.10",
+    CpuRack = 0,
+    CpuSlot = 2,
+    ConnectionType = LibNodaveConnectionTypes.ISO_over_TCP
+});
+plc.Connect();
+var value = plc.ReadValue("DB1.DBW0");
+```
+
+Serial adapters use `System.IO.Ports` and require an accessible device.
+For MPI, select the variant by its .NET enum name. The old wrapper passed
+enum numbers 1 through 4 directly to a C API numbered 0 through 3.
+Check the variant on existing serial installations before deployment.
+
+S5 AS511 uses the configured serial port, baud rate and parity. It supports
+memory and DB reads and writes plus CPU start/stop. AS511 has no atomic bit
+write. Use byte writes only when your application controls the entire byte.
+
+The three S7ONLINE options require Windows and an installed Siemens
+`S7onlinx.dll` matching the process architecture. They call the driver directly.
+Automatic detection reads the configured access point from the Siemens registry.
+
+No native libnodave files are required or packaged. Direct users of the retired
+experimental `Communication.Library` namespace or low-level native wrappers
+should switch to `PLCConnection`. Existing enum names and managed conversion
+helpers are retained for compatibility.
+
+Run `dotnet test ToolBoxLibUnitTests/ToolBoxLibUnitTests.csproj` with .NET 8.
+The tests compare captured request bytes from the former C fork and exercise
+local simulated peers. They never connect to a physical controller.
+
 Features
 ==============================
 - Support for Connecting to Siemens S7-300/400 and S5 PLCs

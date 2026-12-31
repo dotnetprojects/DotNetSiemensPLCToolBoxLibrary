@@ -1,7 +1,4 @@
 ﻿/*
- This implements a high level Wrapper between libnodave.dll and applications written
- in MS .Net languages.
- 
  This ConnectionLibrary was written by Jochen Kuehner
  * http://jfk-solutuions.de/
  * 
@@ -449,8 +446,10 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
         {
             get
             {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                                    "DotNetSiemensPLCToolBoxLibrary\\Connections.config");
+                var folder = Path.DirectorySeparatorChar == '\\'
+                    ? Environment.SpecialFolder.CommonApplicationData
+                    : Environment.SpecialFolder.ApplicationData;
+                return Path.Combine(Environment.GetFolderPath(folder), "DotNetSiemensPLCToolBoxLibrary", "Connections.config");
             }
         }
 
@@ -783,10 +782,12 @@ namespace DotNetSiemensPLCToolBoxLibrary.Communication
                     retVal = "AS 511";
                     break;
                 case LibNodaveConnectionTypes.Use_Step7_DLL:
+                case LibNodaveConnectionTypes.Use_Step7_DLL_Automatic_TCP_Detection:
                 case LibNodaveConnectionTypes.Use_Step7_DLL_Without_TCP:
                     retVal = "Step7 DLL" + " (" + EntryPoint + ")";
                     break;
-                case  LibNodaveConnectionTypes.ISO_over_TCP:
+                case LibNodaveConnectionTypes.ISO_over_TCP_Managed:
+                case LibNodaveConnectionTypes.ISO_over_TCP:
                     retVal = "ISO over TCP" + " (IP:" + CpuIP.ToString() + ",Rack:" + CpuRack.ToString() + ",Slot:" + CpuSlot.ToString() + ")";
                     break;
                 case  LibNodaveConnectionTypes.ISO_over_TCP_CP_243:
